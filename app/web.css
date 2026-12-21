@@ -83,7 +83,7 @@ h2 { font-size: var(--t-statement); line-height: var(--lh-statement); letter-spa
 .muted { color: var(--ink-3); }
 
 /* ── The app's own bar: under the site header, on the same grid. "Net worth" sits on the
-   name's axis, the tabs start on column 7 like the site nav, and the current tab carries
+   name's axis, the tabs start on column 5 (seven of them no longer fit from column 7), and the current tab carries
    the site's 1 px underline. ── */
 .app-top { border-bottom: 1px solid var(--hairline); background: transparent; }
 .app-top .wrap {
@@ -91,7 +91,7 @@ h2 { font-size: var(--t-statement); line-height: var(--lh-statement); letter-spa
   font-size: var(--t-ui); line-height: var(--lh-ui);
 }
 .brand { grid-column: 1 / span 4; margin: 0; font-size: var(--t-ui); line-height: var(--lh-ui); font-weight: 400; letter-spacing: 0; color: var(--ink); }
-nav.tabs { grid-column: 7 / span 4; display: flex; gap: 28px; height: 100%; }
+nav.tabs { grid-column: 5 / span 6; display: flex; gap: 24px; height: 100%; }
 nav.tabs button {
   height: 100%; padding: 0; font-weight: 400; color: var(--ink-2);
   border-bottom: 1px solid transparent; margin-bottom: -1px; transition: color .2s var(--ease), border-color .2s var(--ease);
@@ -99,7 +99,7 @@ nav.tabs button {
 nav.tabs button:hover { color: var(--ink); }
 nav.tabs button[aria-current="page"] { color: var(--ink); border-bottom-color: var(--ink); }
 nav.tabs button:focus-visible { outline-offset: -2px; }
-.head-right { grid-column: 11 / -1; justify-self: end; white-space: nowrap; font-size: var(--t-caption); line-height: var(--lh-caption); letter-spacing: var(--tr-caption); color: var(--ink-2); gap: 16px; }
+.head-right { grid-column: 11 / -1; justify-self: end; overflow: hidden; white-space: nowrap; font-size: var(--t-caption); line-height: var(--lh-caption); letter-spacing: var(--tr-caption); color: var(--ink-2); gap: 16px; }
 .chip-btn { min-height: 32px; padding: 0 14px; border: 1px solid var(--rule-strong); border-radius: 999px; font-size: var(--t-caption); color: var(--ink); }
 .chip-btn:hover { border-color: var(--ink); }
 
@@ -268,10 +268,16 @@ dialog.welcome h2 { font-size: clamp(28px, 24px + 0.6vw, 32px); line-height: 1.1
 dialog.welcome p { color: var(--ink-2); }
 dialog.welcome .close { top: 16px; right: 16px; width: 44px; height: 44px; padding: 0; color: var(--ink-2); }
 
-/* ── Between a laptop and 1440 the tabs start further left, like the site nav ── */
+/* ── Below 1366 the seven tabs need more room, so they start further left ── */
+@media (max-width: 1365px) {
+  .brand { grid-column: 1 / span 3; }
+  nav.tabs { grid-column: 4 / span 7; }
+}
 @media (max-width: 1199px) {
-  nav.tabs { grid-column: 5 / span 5; }
-  .head-right { grid-column: 10 / -1; }
+  .brand { grid-column: 1 / span 2; }
+  nav.tabs { grid-column: 3 / span 9; gap: 20px; }
+  .head-right { grid-column: 12 / -1; }
+  .head-right .last-update { display: none; }
   /* with figures hidden, the Show figures button takes the place of the date */
   .head-right:has(#unhide:not([hidden])) .last-update { display: none; }
 }

@@ -14,6 +14,8 @@
     <nav class="tabs" aria-label="Sections">
       <button data-go="overview" aria-current="page">Overview</button>
       <button data-go="update">Update</button>
+      <button data-go="compare">Compare</button>
+      <button data-go="projections">Projections</button>
       <button data-go="history">History</button>
       <button data-go="household">Household</button>
       <button data-go="settings">Settings</button>
@@ -137,6 +139,36 @@
       <div id="acc-list"></div>
     </div>
     </div>
+  </section>
+
+  <!-- Compare -->
+  <section class="view" id="v-compare" hidden>
+    <div class="update-head">
+      <div>
+        <h2 class="view-title">Compare</h2>
+        <p class="sub">What changed between two snapshots, account by account.</p>
+      </div>
+      <div class="cmp-pick">
+        <label>From <select id="cmp-from" aria-label="Compare from"></select></label>
+        <label>To <select id="cmp-to" aria-label="Compare to"></select></label>
+      </div>
+    </div>
+    <div id="cmp-body"></div>
+  </section>
+
+  <!-- Projections -->
+  <section class="view" id="v-projections" hidden>
+    <h2 class="view-title">Projections</h2>
+    <p class="sub">Where your figures are heading if you keep saving at this rate. A guide, not a promise.</p>
+    <div class="pj-in" id="pj-in">
+      <label class="money"><span class="cap">Saved or invested each month</span><input id="pj-save" inputmode="numeric" autocomplete="off"><span class="cur" data-cur></span></label>
+      <label class="money"><span class="cap">Paid off the mortgage each month</span><input id="pj-mortgage" inputmode="numeric" autocomplete="off"><span class="cur" data-cur></span></label>
+      <label class="money"><span class="cap">Paid into pensions each month</span><input id="pj-pension" inputmode="numeric" autocomplete="off"><span class="cur" data-cur></span></label>
+      <label class="pj-to"><span class="cap">New savings go into</span>
+        <select id="pj-to"><option value="inv">Investments</option><option value="cash">Cash and savings</option></select></label>
+    </div>
+    <p class="pj-hint" id="pj-hint"></p>
+    <div id="pj-body"></div>
   </section>
 
   <!-- Update -->
@@ -290,9 +322,15 @@
 
     <div class="set-group local-only">
       <h3>Reminder</h3>
-      <p class="sub">A Mac notification at 7pm when you have not updated for a while. It runs on this Mac only, even when Net worth is closed.</p>
-      <label class="set-check"><input type="checkbox" id="set-remind"> <span><b>Remind me after</b>
-        <input id="remind-days" type="number" min="1" max="365" style="width:70px" class="num-in"> days without an update</span></label>
+      <p class="sub">A Mac notification at 7pm when it is time to update. It runs on this Mac only, even when Net worth is closed.</p>
+      <label class="set-check"><input type="checkbox" id="set-remind"> <span><b>Remind me</b></span></label>
+      <div class="set-row">
+        <select id="remind-when" aria-label="When to remind">
+          <option value="month">in the first week of each month</option>
+          <option value="days">after a number of days</option>
+        </select>
+        <label id="remind-days-f"><input id="remind-days" type="number" min="1" max="365" style="width:70px" class="num-in"> days without an update</label>
+      </div>
       <div class="set-row"><button class="btn quiet small" id="remind-test">Send a test notification</button><span class="muted" id="remind-status"></span></div>
     </div>
 

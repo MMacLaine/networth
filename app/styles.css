@@ -410,3 +410,64 @@ dialog.welcome .close { position: absolute; top: 10px; right: 12px; border: 0; b
 dialog.welcome .close:hover { color: var(--ink); }
 
 .view-title { font-size: var(--step-2); }
+
+/* Compare */
+.cmp-pick { margin-left: auto; display: flex; gap: 14px; flex-wrap: wrap; font-size: var(--step--1); color: var(--ink-2); }
+.cmp-pick label { display: flex; align-items: center; gap: 8px; }
+.cmp-pick select, #remind-when { padding: 6px 10px; border: 1px solid var(--rule-strong); border-radius: 5px; background: var(--paper); color: var(--ink); }
+.cmp-hero { margin-top: 40px; }
+.cmp-cap { margin: 0 0 10px; color: var(--ink-2); font-size: var(--step--1); font-weight: 500; }
+.cmp-stats { margin-top: 36px; gap: 40px 56px; }
+.dv { margin-top: 18px; display: grid; gap: 12px; }
+.dv-row { display: grid; grid-template-columns: 170px minmax(60px, 1fr) 130px; align-items: center; gap: 14px; }
+.dv-l { color: var(--ink-2); line-height: 1.3; }
+.dv-s { display: block; font-size: 12px; color: var(--ink-3); }
+.dv-v { text-align: right; }
+.dv-t { position: relative; display: block; height: 10px; }
+.dv-t::before { content: ""; position: absolute; left: 50%; top: -4px; bottom: -4px; width: 1px; background: var(--rule-strong); }
+.dv-t i { position: absolute; top: 0; bottom: 0; }
+.dv-t i.pos { left: 50%; background: var(--series-1); border-radius: 0 4px 4px 0; }
+.dv-t i.neg { right: 50%; background: var(--fall); border-radius: 4px 0 0 4px; }
+.cmp-scroll { margin-top: 18px; overflow-x: auto; }
+.cmp-table td { vertical-align: top; }
+.cmp-table td:first-child { white-space: normal; min-width: 220px; }
+.cmp-table .num { text-align: right; }
+.cmp-table .bar-col { width: 22%; min-width: 120px; vertical-align: middle; }
+.cmp-acc { font-weight: 500; }
+.cmp-acc .muted { font-weight: 400; margin-left: 4px; }
+.cmp-sub { display: block; font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+.cmp-sub .delta { color: var(--ink-2); }
+.cmp-table tr.stale-row td { color: var(--ink-3); }
+.cmp-table tr.cmp-grp td { padding-top: 22px; font-weight: 600; color: var(--ink-2); border-bottom: 1px solid var(--rule-strong); }
+.cmp-table tr.cmp-total td { padding-top: 14px; font-weight: 600; border-top: 1px solid var(--rule-strong); border-bottom: 0; }
+.tag.quiet { border-style: solid; border-color: var(--rule-strong); color: var(--ink-3); }
+.cmp-notes { margin: 14px 0 0; padding-left: 18px; color: var(--ink-2); max-width: 78ch; }
+.cmp-notes li { margin: 6px 0; }
+body.private .cmp-hero .hero-lines, body.private .dv-s, body.private .cmp-sub, body.private .cmp-stats .l, body.private .cmp-notes { filter: blur(7px); }
+@media (max-width: 820px) {
+  .cmp-pick { margin-left: 0; }
+  .dv-row { grid-template-columns: 110px minmax(40px, 1fr) 110px; gap: 10px; }
+  .cmp-table .hs, .cmp-table .bar-col { display: none; }
+  .cmp-table td:first-child { min-width: 0; }
+  .cmp-stats { gap: 24px 36px; }
+}
+
+/* Projections */
+.pj-in { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 0.9fr); gap: 16px 20px; margin-top: 32px; max-width: 980px; }
+.pj-in .cap { display: block; font-size: 12px; color: var(--ink-3); margin-bottom: 4px; }
+.pj-to select { width: 100%; padding: 8px 10px; border: 1px solid var(--rule-strong); border-radius: 5px; background: var(--paper); color: var(--ink); }
+.pj-hint { margin: 12px 0 0; font-size: var(--step--1); color: var(--ink-2); max-width: 78ch; }
+.pj-far { font-size: var(--step-2); letter-spacing: -0.01em; line-height: 1.2; }
+.swatch.pj-dash { background: none; border-top: 2.5px dashed; border-radius: 0; height: 0; width: 18px; vertical-align: 3px; }
+.tip .row.muted { color: var(--ink-3); }
+.pj-bars { margin-top: 18px; max-width: 720px; }
+.pj-rates { margin-top: 18px; max-width: 560px; }
+.pj-rates td.num, .pj-rates th:not(:first-child) { text-align: right; }
+body.private .pj-in input, body.private .pj-hint, body.private #v-projections .hero-lines, body.private #v-projections .cmp-stats .l { filter: blur(7px); }
+@media (max-width: 820px) { .pj-in { grid-template-columns: 1fr 1fr; } }
+.pj-in .money .cur { top: auto; bottom: 11px; transform: none; }
+#v-projections .cmp-stats { gap: 28px 72px; }
+.pj-r { display: block; color: var(--ink-3); font-size: 12px; margin-top: 2px; }
+body.private .pj-r { filter: blur(7px); }
+.pj-rates th:first-child { white-space: normal; }
+@media (max-width: 520px) { .pj-rates th, .pj-rates td { padding-left: 6px; padding-right: 6px; } }

@@ -105,7 +105,7 @@ function parseMoney(s) {
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /* ---------- State ---------- */
-const defaultSettings = () => ({ currency: 'SEK', pay: { est: {} }, ukState: { on: false, who: null, years: 0, age: 68, born: null, rate: 241.30, forecast: null }, goal: null, showGrowth: false, hideFigures: false, theme: 'auto', countStudent: false, householdTab: false, reminder: { on: false, days: 30 } });
+const defaultSettings = () => ({ currency: 'SEK', pay: { est: {} }, ukState: { on: false, who: null, years: 0, age: 68, born: null, rate: 241.30, forecast: null }, goal: null, proj: null, showGrowth: false, hideFigures: false, theme: 'auto', countStudent: false, householdTab: false, reminder: { on: false, when: 'days', days: 30 } });
 let db = { version: 1, settings: defaultSettings(), people: [], accounts: [], snapshots: [], household: [] };
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
@@ -154,7 +154,7 @@ window.addEventListener('storage', e => {
   reload().then(() => toast('Updated from another tab'));
 });
 
-const ui = { fetched: {}, view: 'overview', chart: 'total', range: 'all', home: 'with', table: false, openAcc: null, openSnap: null, editSnap: null, showArchived: false, addOwner: null, hhOwner: null, demo: false };
+const ui = { fetched: {}, view: 'overview', chart: 'total', range: 'all', home: 'with', table: false, openAcc: null, openSnap: null, editSnap: null, showArchived: false, addOwner: null, hhOwner: null, demo: false, pjView: 'nw', pjMoney: 'real', pjYears: '20' };
 let draft = {};          // accId -> string, or { worth, owed } for property
 let draftEst = {};       // accId -> true when the figure is a placeholder
 let draftSpread = {};    // accId -> true to ease a new asset value in since the last valuation
@@ -977,6 +977,429 @@ function renderMonthly(el, tl, pick) {
   });
 }
 
+/* ---------- Compare two snapshots ---------- */
+// The rate a snapshot counts a currency at, worked out the same way as timeline()
+function fxAt(cur, idx) {
+  if (cur === base()) return 1;
+  for (let k = idx; k >= 0; k--) { const r = db.snapshots[k].fx?.[cur]; if (r) return r; }
+  for (const s of db.snapshots) if (s.fx?.[cur]) return s.fx[cur];
+  return 1;
+}
+const monthNo = iso => { const d = new Date(iso); return d.getFullYear() * 12 + d.getMonth(); };
+// By default the latest snapshot against the last one from an earlier month
+function comparePair() {
+  const S = db.snapshots, idx = id => id ? S.findIndex(s => s.id === id) : -1;
+  let j = idx(ui.cmpTo), i = idx(ui.cmpFrom);
+  if (j < 0) j = S.length - 1;
+  if (i < 0) {
+    for (let k = j - 1; k >= 0; k--) if (monthNo(S[k].at) < monthNo(S[j].at)) { i = k; break; }
+    if (i < 0) i = j - 1;
+  }
+  if (i > j) [i, j] = [j, i];
+  if (i === j) { if (j > 0) i = j - 1; else j = 1; }
+  return [i, j];
+}
+// Rows of bars growing left or right from a centre line. Labels come in escaped.
+function divRows(items, max = Math.max(...items.map(x => Math.abs(x.d)), 1)) {
+  return '<div class="dv">' + items.map(x => `<div class="dv-row">
+    <span class="dv-l">${x.label}${x.sub ? `<span class="dv-s">${x.sub}</span>` : ''}</span>
+    <span class="dv-t" aria-hidden="true"><i class="${x.d < 0 ? 'neg' : 'pos'}" style="width:${Math.abs(x.d) / max * 50}%"></i></span>
+    <span class="dv-v num">${delta(x.d)}</span></div>`).join('') + '</div>';
+}
+function renderCompare() {
+  const body = $('cmp-body'), S = db.snapshots;
+  document.querySelector('#v-compare .cmp-pick').hidden = S.length < 2;
+  if (S.length < 2) {
+    body.innerHTML = '<div class="empty"><h2>Nothing to compare yet</h2><p class="sub">This needs two snapshots. Save your figures on Update, then again next time.</p><p><button class="btn" data-go="update">Add figures</button></p></div>';
+    return;
+  }
+  const [i, j] = comparePair();
+  const day = s => s.at.slice(0, 10);
+  const label = (s, k) => fmtDate(s.at) + (S.some((x, m) => m !== k && day(x) === day(s)) ? ', ' + fmtTime(s.at) : '');
+  const opts = sel => S.map((s, k) => `<option value="${s.id}"${k === sel ? ' selected' : ''}>${esc(label(s, k))}</option>`).reverse().join('');
+  $('cmp-from').innerHTML = opts(i);
+  $('cmp-to').innerHTML = opts(j);
+
+  const tl = timeline(), A = tl[i], B = tl[j], from = S[i], to = S[j];
+  const days = Math.round((new Date(to.at) - new Date(from.at)) / 864e5);
+  const netOf = (a, v) => v == null ? 0 : a.type === 'property' ? v.worth - v.owed : isDebt(a.type) ? -v : v;
+  const nat = a => v => money(v, a.currency);
+
+  // One row per account that had a figure at either end
+  const rows = [];
+  for (const a of db.accounts) {
+    const l0 = lastValue(a.id, i + 1), l1 = lastValue(a.id, j + 1);
+    if (!l0 && !l1) continue;
+    const counted = inTotals(a), in0 = a.id in A.acc, in1 = a.id in B.acc;
+    if (counted && !in0 && !in1) continue;
+    const r0 = fxAt(a.currency, i), r1 = fxAt(a.currency, j);
+    rows.push({
+      a, counted, l0, l1, r0, r1,
+      v0: counted && !in0 ? null : l0?.v,
+      v1: counted && !in1 ? null : l1?.v,
+      d: counted ? (B.acc[a.id] ?? 0) - (A.acc[a.id] ?? 0) : 0,
+      // A foreign account moves with the rate too: that part is the starting figure times the change in rate
+      fx: counted && in0 && in1 && a.currency !== base() ? netOf(a, l0.v) * (r1 - r0) : 0,
+      updated: S.slice(i + 1, j + 1).some(s => a.id in s.values),
+      est: !!(l1 && S[l1.i].est?.[a.id]),
+      isNew: counted && !in0 && in1, gone: counted && in0 && !in1,
+    });
+  }
+  const dTotal = B.total - A.total;
+  const sumParts = (r, k) => Object.values(r.parts).reduce((s, p) => s + p[k], 0);
+  const own0 = sumParts(A, 'own'), own1 = sumParts(B, 'own'), owe0 = sumParts(A, 'owe'), owe1 = sumParts(B, 'owe');
+  const fxSum = rows.reduce((s, r) => s + r.fx, 0);
+  const curs = [...new Set(rows.filter(r => r.counted && r.a.currency !== base()).map(r => r.a.currency))];
+
+  // Hero
+  const sign = dTotal > 0 ? '+' : dTotal < 0 ? '−' : '';
+  const pct = A.total ? dTotal / Math.abs(A.total) : null;
+  const movers = rows.filter(r => r.counted && Math.round(r.d)).sort((x, y) => Math.abs(y.d) - Math.abs(x.d)).slice(0, 3);
+  const accName = a => esc(a.name) + (a.provider ? ` <span class="muted">${esc(a.provider)}</span>` : '');
+  let h = `<div class="cmp-hero">
+    <p class="cmp-cap">Change in net worth</p>
+    <p class="hero-number">${unitHtml(nf().format(Math.round(Math.abs(dTotal))), base(), sign)}</p>
+    <div class="hero-lines">
+      <p>From ${amt(A.total)} on ${fmtDay(from.at)} to ${amt(B.total)} on ${fmtDay(to.at)}, ${days} ${days === 1 ? 'day' : 'days'}${pct != null && Math.round(dTotal) ? `, ${dTotal > 0 ? '+' : ''}${pctFmt(pct)}` : ''}.</p>
+      ${days > 45 ? `<p>About ${delta(dTotal / days * 30.44)} a month over the period.</p>` : ''}
+      ${movers.length ? `<p>Biggest moves: ${movers.map(r => `${esc(r.a.name)}${solo() ? '' : ' (' + ownerOf(r.a.owner) + ')'} ${delta(r.d, compactMoney)}`).join(', ')}.</p>` : ''}
+    </div>
+  </div>`;
+
+  // Headline figures
+  const stat = (n, l) => `<div class="stat"><div class="n">${n}</div><div class="l">${l}</div></div>`;
+  const big = v => unitHtml(nf().format(Math.round(Math.abs(v))), base(), v > 0 ? '+' : v < 0 ? '−' : '');
+  const paid = owe0 - owe1;
+  h += '<div class="stats cmp-stats">' +
+    stat(big(own1 - own0), `Owned, now ${compactMoney(own1)}`) +
+    stat(unitHtml(nf().format(Math.round(Math.abs(paid))), base()), paid >= 0 ? `Paid off, ${compactMoney(owe1)} still owed` : `More owed, now ${compactMoney(owe1)}`) +
+    stat(big(B.reach - A.reach), `Within reach, now ${compactMoney(B.reach)}`) +
+    (A.groups.pen || B.groups.pen ? stat(big(B.groups.pen - A.groups.pen), `Pensions, now ${compactMoney(B.groups.pen)}`) : '') +
+    (curs.length && Math.round(fxSum) ? stat(big(fxSum), 'From exchange rates') : '') +
+    '</div>';
+
+  // By person and by type
+  const props = db.accounts.filter(x => x.type === 'property');
+  const homePart = (r, k) => props.reduce((s, x) => s + (r.parts[x.id]?.[k] || 0), 0);
+  const typeItems = GROUPS.flatMap(g => g.key !== 'home'
+      ? [{ label: g.label, d: B.groups[g.key] - A.groups[g.key], sub: `${compactMoney(A.groups[g.key])} to ${compactMoney(B.groups[g.key])}`, any: A.groups[g.key] || B.groups[g.key] }]
+      : [{ label: 'Home value', d: homePart(B, 'own') - homePart(A, 'own'), sub: `${compactMoney(homePart(A, 'own'))} to ${compactMoney(homePart(B, 'own'))}`, any: props.length },
+         { label: 'Mortgage paid off', d: homePart(A, 'owe') - homePart(B, 'owe'), sub: `${compactMoney(homePart(B, 'owe'))} left`, any: homePart(A, 'owe') || homePart(B, 'owe') }])
+    .concat([{ label: 'Debts', d: B.groups.debt - A.groups.debt, sub: `${compactMoney(-A.groups.debt)} to ${compactMoney(-B.groups.debt)} owed`, any: A.groups.debt || B.groups.debt }])
+    .filter(x => x.any);
+  const personItems = PEOPLE.map(p => ({ label: esc(p.label), d: B.people[p.key] - A.people[p.key], sub: `${compactMoney(A.people[p.key])} to ${compactMoney(B.people[p.key])}` }));
+  h += `<div class="split${solo() ? ' one' : ''}">
+    <div><h2>By type</h2><p class="sub">The home is split into its value and the mortgage.</p>${divRows(typeItems)}</div>
+    ${solo() ? '' : `<div><h2>By person</h2><p class="sub">Joint accounts are shown on their own.</p>${divRows(personItems)}</div>`}
+  </div>`;
+
+  // Every account, by owner
+  const maxD = Math.max(...rows.map(r => Math.abs(r.d)), 1);
+  const pctOf = (v0, v1) => v0 && Math.round(v1 - v0) ? `${v1 >= v0 ? '+' : ''}${pctFmt((v1 - v0) / Math.abs(v0))}` : '';
+  const accRow = r => {
+    const a = r.a, f = nat(a), prop = a.type === 'property', debt = isDebt(a.type);
+    const show = v => v == null ? '<span class="muted">none</span>' : f(prop ? v.worth - v.owed : v);
+    let chg = '<span class="muted">none</span>', pc = '', sub = [];
+    if (r.v0 != null && r.v1 != null) {
+      if (prop) {
+        chg = delta((r.v1.worth - r.v1.owed) - (r.v0.worth - r.v0.owed), f);
+        pc = pctOf(r.v0.worth - r.v0.owed, r.v1.worth - r.v1.owed);
+        const dw = r.v1.worth - r.v0.worth, dp = r.v0.owed - r.v1.owed;
+        sub.push(`Value ${Math.round(dw) ? (dw > 0 ? 'up ' : 'down ') + f(Math.abs(dw)) : 'unchanged'}`);
+        sub.push(`mortgage ${Math.round(dp) ? (dp > 0 ? f(dp) + ' paid off' : f(-dp) + ' more owed') : 'unchanged'}, ${f(r.v1.owed)} left`);
+      } else {
+        chg = debt ? debtDelta(r.v0, r.v1, f) : delta(r.v1 - r.v0, f);
+        pc = pctOf(r.v0, r.v1);
+      }
+    }
+    if (Math.round(r.fx)) sub.push(`${delta(r.d - r.fx)} from the account, ${delta(r.fx)} from the rate`);
+    const tags = (r.est ? estTag : '') + (r.isNew ? '<span class="tag">new</span>' : '') + (r.gone ? '<span class="tag">archived</span>' : '') +
+      (!r.updated && !r.isNew ? '<span class="tag quiet" title="No new figure in this period, so it counts at its last one">no new figure</span>' : '');
+    const eff = r.counted ? delta(r.d) : '<span class="muted">not counted</span>';
+    const bar = r.counted && Math.round(r.d) ? `<span class="dv-t" aria-hidden="true"><i class="${r.d < 0 ? 'neg' : 'pos'}" style="width:${Math.abs(r.d) / maxD * 50}%"></i></span>` : '';
+    return `<tr class="${r.updated || r.isNew ? '' : 'stale-row'}">
+      <td><span class="cmp-acc">${accName(a)}${tags}</span>${sub.length ? `<span class="cmp-sub">${sub.join(', ')}</span>` : ''}</td>
+      <td class="hs num">${debt && r.v0 != null ? '−' : ''}${show(r.v0)}</td>
+      <td class="hs num">${debt && r.v1 != null ? '−' : ''}${show(r.v1)}</td>
+      <td class="num">${chg}</td>
+      <td class="hs num muted">${pc}</td>
+      <td class="num">${eff}</td>
+      <td class="bar-col">${bar}</td>
+    </tr>`;
+  };
+  const order = r => (r.counted ? 0 : 2) + (r.updated || r.isNew ? 0 : 1);
+  const owners = solo() ? [{ key: PEOPLE[0].key, label: '' }] : PEOPLE;
+  h += `<div class="block"><h2>Every account</h2><p class="sub">Before and now in each account's own currency. The effect on net worth is in ${esc(symOf(base()))}${curs.length ? ` at each snapshot's rate` : ''}.</p>`;
+  h += `<div class="cmp-scroll"><table class="data cmp-table"><thead><tr><th>Account</th><th class="hs">${fmtDay(from.at)}</th><th class="hs">${fmtDay(to.at)}</th><th>Change</th><th class="hs">%</th><th>Net worth</th><th class="bar-col"></th></tr></thead>`;
+  for (const p of owners) {
+    const mine = rows.filter(r => solo() || r.a.owner === p.key).sort((x, y) => order(x) - order(y) || Math.abs(y.d) - Math.abs(x.d));
+    if (!mine.length) continue;
+    const sub = mine.reduce((s, r) => s + r.d, 0);
+    h += '<tbody>';
+    if (p.label) h += `<tr class="cmp-grp"><td>${esc(p.label)}</td><td class="hs"></td><td class="hs"></td><td></td><td class="hs"></td><td class="num">${delta(sub)}</td><td class="bar-col"></td></tr>`;
+    h += mine.map(accRow).join('') + '</tbody>';
+  }
+  h += `<tbody><tr class="cmp-total"><td>Net worth</td><td class="hs"></td><td class="hs"></td><td></td><td class="hs"></td><td class="num">${delta(dTotal)}</td><td class="bar-col"></td></tr></tbody></table></div></div>`;
+
+  // Things that affect how to read it
+  const notes = [];
+  const stale = rows.filter(r => r.counted && !r.updated && !r.isNew && !r.gone);
+  // Names repeat (three Tjänstepension), so the provider goes in too
+  const who = r => esc(r.a.name) + (r.a.provider ? ' ' + esc(r.a.provider) : '') + (solo() ? '' : ' (' + ownerOf(r.a.owner) + ')');
+  if (stale.length) notes.push(`${stale.length === 1 ? 'One account has' : stale.length + ' accounts have'} no new figure in this period, so ${stale.length === 1 ? 'it counts' : 'they count'} at the last one: ${stale.map(who).join(', ')}.`);
+  const ests = rows.filter(r => r.est && r.v1 != null);
+  if (ests.length) notes.push(`${estTag} Estimates in the newer figures: ${ests.map(who).join(', ')}. <button class="link" data-go="history">Correct in History</button>`);
+  for (const c of curs) {
+    const r0 = fxAt(c, i), r1 = fxAt(c, j);
+    if (r0 === r1) continue;
+    const eff = rows.filter(r => r.a.currency === c).reduce((s, r) => s + r.fx, 0);
+    notes.push(`${rateLabel(c)} ${fmtRate(r0)} ${esc(symOf(base()))} on ${fmtDay(from.at)} and ${fmtRate(r1)} ${esc(symOf(base()))} on ${fmtDay(to.at)}. On its own that moved the ${c} accounts by ${delta(eff)}.`);
+  }
+  const off = rows.filter(r => !r.counted);
+  if (off.length) notes.push(`${off.map(r => esc(r.a.name) + (solo() ? '' : ' (' + ownerOf(r.a.owner) + ')')).join(', ')} ${off.length === 1 ? 'is' : 'are'} left out of the totals in Settings, so ${off.length === 1 ? 'it is' : 'they are'} shown for reference only.`);
+  if (j - i > 1) notes.push(`There ${j - i - 1 === 1 ? 'is one save' : 'are ' + (j - i - 1) + ' saves'} in between. This compares the two ends.`);
+  for (const s of S.slice(i + 1, j + 1)) if (s.note) notes.push(`Note from ${fmtDay(s.at)}: ${esc(s.note)}.`);
+  if (notes.length) h += `<div class="block"><h2>Worth knowing</h2><ul class="cmp-notes">${notes.map(n => `<li>${n}</li>`).join('')}</ul></div>`;
+  body.innerHTML = h;
+}
+function setCompare(which, id) {
+  const S = db.snapshots;
+  if (which === 'to') ui.cmpTo = id === S.at(-1)?.id ? null : id;
+  else ui.cmpFrom = id;
+  // Keep the earlier one on the left
+  const [i, j] = [S.findIndex(s => s.id === (ui.cmpFrom || '')), S.findIndex(s => s.id === (ui.cmpTo || S.at(-1).id))];
+  if (i >= 0 && i > j) { ui.cmpFrom = S[j].id; ui.cmpTo = S[i].id === S.at(-1).id ? null : S[i].id; }
+  renderCompare();
+}
+$('cmp-from').addEventListener('change', e => setCompare('from', e.target.value));
+$('cmp-to').addEventListener('change', e => setCompare('to', e.target.value));
+
+/* ---------- Projections ---------- */
+// Yearly returns after inflation. Inflation is 2%: savings and pension payments rise with it, debts do not.
+const PJ_INF = 0.02, YEAR = 365.25 * 864e5;
+const PJ_RATES = {
+  low:  { inv: 0.03, pen: 0.02,  home: 0,    cash: -0.005, label: 'Cautious' },
+  mid:  { inv: 0.05, pen: 0.035, home: 0.01, cash: 0,      label: 'Middle' },
+  high: { inv: 0.07, pen: 0.05,  home: 0.02, cash: 0.005,  label: 'Hopeful' },
+};
+const homeParts = (r, k) => db.accounts.filter(a => a.type === 'property').reduce((s, a) => s + (r.parts[a.id]?.[k] || 0), 0);
+// Starting points from the last twelve months: growth in cash and investments, and mortgage paid off
+function pjDefaults(tl) {
+  const now = tl.at(-1), c = new Date(now.at);
+  c.setFullYear(c.getFullYear() - 1);
+  let then = tl[0];
+  for (const r of tl) if (r.at <= c.toISOString()) then = r;
+  const months = (new Date(now.at) - new Date(then.at)) / (30.44 * 864e5);
+  const per = (v, step) => months >= 2 ? Math.max(0, Math.round(v / months / step) * step) : 0;
+  return { save: per(now.reach - then.reach, 1000), mortgage: per(homeParts(then, 'owe') - homeParts(now, 'owe'), 500), pension: 0 };
+}
+function pjSettings(tl) {
+  const d = pjDefaults(tl), p = db.settings.proj || {};
+  return { save: p.save ?? d.save, mortgage: p.mortgage ?? d.mortgage, pension: p.pension ?? d.pension, to: p.to || 'inv', set: p };
+}
+// Month by month in future money, from the latest snapshot
+function pjRun(now, p, r, months) {
+  let homeV = homeParts(now, 'own'), owed = homeParts(now, 'owe');
+  let inv = now.groups.inv, cash = now.groups.cash, pen = now.groups.pen;
+  const other = now.groups.other + now.groups.debt;
+  const mo = x => Math.pow((1 + x) * (1 + PJ_INF), 1 / 12) - 1;
+  const g = { inv: mo(r.inv), pen: mo(r.pen), home: mo(r.home), cash: mo(r.cash) };
+  const t0 = new Date(now.at), out = [];
+  for (let k = 1; k <= months; k++) {
+    const rise = Math.pow(1 + PJ_INF, k / 12);
+    inv *= 1 + g.inv; cash *= 1 + g.cash; pen *= 1 + g.pen; homeV *= 1 + g.home;
+    // The mortgage payment stays the same; once the loan is gone it goes to savings
+    const pay = Math.min(p.mortgage, owed);
+    owed -= pay;
+    const add = p.save * rise + (p.mortgage - pay);
+    if (p.to === 'cash') cash += add; else inv += add;
+    pen += p.pension * rise;
+    const d = new Date(t0); d.setMonth(d.getMonth() + k);
+    out.push({ t: +d, nw: inv + cash + pen + homeV - owed + other, reach: inv + cash, home: homeV - owed, pen, other });
+  }
+  return out;
+}
+const monthYear = t => new Date(t).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+function pjTarget(total) {
+  const goal = db.settings.goal?.amount;
+  if (goal && goal > total) return goal;
+  return [1e5, 2.5e5, 5e5, 1e6, 2.5e6, 5e6, 1e7, 2.5e7, 5e7, 1e8, 2.5e8].find(v => v > total) || total * 2;
+}
+function renderProjections() {
+  const tl = timeline(), now = tl.at(-1), body = $('pj-body');
+  $('pj-in').hidden = !now;
+  if (!now) {
+    $('pj-hint').textContent = '';
+    body.innerHTML = '<div class="empty"><h2>Nothing to project yet</h2><p class="sub">Save your figures on Update first. A year of updates makes the starting point much better.</p><p><button class="btn" data-go="update">Add figures</button></p></div>';
+    return;
+  }
+  const p = pjSettings(tl);
+  for (const k of ['save', 'mortgage', 'pension']) { const el = $('pj-' + k); if (document.activeElement !== el) el.value = nf().format(p[k]); }
+  $('pj-to').value = p.to;
+  document.querySelectorAll('#pj-in [data-cur]').forEach(e => e.textContent = symOf(base()));
+  const hint = [`In all, <b>${amt(p.save + p.mortgage + p.pension)}</b> a month goes in.`];
+  if (p.set.save == null || p.set.mortgage == null) hint.push('Saving and mortgage start from your last twelve months of figures; type your own if those were unusual.');
+  if (!p.pension) hint.push('Add what your employer and the state pay into your pensions each month. It is often the biggest part.');
+  $('pj-hint').innerHTML = hint.join(' ');
+
+  const years = Number(ui.pjYears), real = ui.pjMoney === 'real', key = ui.pjView;
+  const tNow = +new Date(now.at);
+  const adj = t => real ? Math.pow(1 + PJ_INF, -(t - tNow) / YEAR) : 1;
+  const runs = Object.fromEntries(Object.keys(PJ_RATES).map(k => [k, pjRun(now, p, PJ_RATES[k], 30 * 12)]));
+  const val = (pt, k = key) => pt[k] * adj(pt.t);
+  const target = pjTarget(now.total);
+  const cross = (k, sc) => runs[sc].find(pt => val(pt, k) >= target)?.t ?? null;
+  const span = k => ({ mid: cross(k, 'mid'), early: cross(k, 'high'), late: cross(k, 'low') });
+  const nwC = span('nw'), reachC = span('reach');
+  const yr = t => new Date(t).getFullYear();
+  const rangeText = c => c.early && c.late && yr(c.early) === yr(c.late) ? `${yr(c.mid)} in all three cases`
+    : `${c.early ? yr(c.early) : 'over 30 years'} if markets do well, ${c.late ? yr(c.late) : 'over 30 years'} if they do badly`;
+  const inMoney = real ? "in today's money" : 'in future money, with 2% inflation';
+  const tgt = compactMoney(target);
+  const heroFor = (c, what) => c.mid
+    ? `<p class="cmp-cap">${what} reaches ${tgt}</p><p class="hero-number">${yr(c.mid)}</p>
+       <div class="hero-lines"><p>Around <b>${monthYear(c.mid)}</b> in the middle case, ${inMoney}.</p><p>${rangeText(c)}.</p></div>`
+    : `<p class="cmp-cap">${what} reaches ${tgt}</p><p class="hero-number pj-far">Not within 30 years</p>
+       <div class="hero-lines"><p>At this rate it stays below ${tgt} for the next 30 years in the middle case, ${inMoney}.</p>${c.early ? `<p>${yr(c.early)} if markets do well.</p>` : ''}</div>`;
+  let h = `<div class="cmp-hero">${key === 'nw' ? heroFor(nwC, 'Net worth') : heroFor(reachC, 'Within reach')}</div>`;
+
+  // Headline figures
+  const stat = (n, l) => `<div class="stat"><div class="n">${n}</div><div class="l">${l}</div></div>`;
+  const at = (sc, m) => runs[sc][m - 1];
+  const other = key === 'nw' ? reachC : nwC;
+  const ranged = c => c.early && c.late && yr(c.early) === yr(c.late) ? 'The same in all three cases' : `${c.early ? yr(c.early) : 'Over 30 years'} to ${c.late ? yr(c.late) : 'over 30 years'} across the three cases`;
+  h += '<div class="stats cmp-stats">' +
+    stat(other.mid ? yr(other.mid) : 'Over 30 years', `${key === 'nw' ? 'Within reach' : 'Net worth'} reaches ${tgt}<span class="pj-r">${other.mid ? ranged(other) : ''}</span>`) +
+    [10, 20].map(n => stat(unitHtml(compact(val(at('mid', n * 12), 'nw'))), `Net worth in ${n} years<span class="pj-r">${compactMoney(val(at('low', n * 12), 'nw'))} to ${compactMoney(val(at('high', n * 12), 'nw'))}</span>`)).join('') +
+    '</div>';
+
+  // Chart
+  const tab = (id, cur, items) => `<div class="seg" data-pj="${id}" role="group">${items.map(([v, l]) => `<button data-v="${v}" aria-pressed="${cur === v}">${l}</button>`).join('')}</div>`;
+  const color = key === 'nw' ? 'var(--ink)' : 'var(--series-1)';
+  h += `<div class="chart-bar">${tab('pjView', key, [['nw', 'Net worth'], ['reach', 'Within reach']])}
+    <div class="right">${tab('pjMoney', ui.pjMoney, [['real', "Today's money"], ['nominal', 'With inflation']])}${tab('pjYears', ui.pjYears, [['10', '10 years'], ['20', '20 years'], ['30', '30 years']])}</div></div>
+    <div class="legend"><span><i class="swatch" style="background:${color};height:3px;vertical-align:4px"></i>Your figures</span>
+    <span><i class="swatch pj-dash" style="border-color:${color}"></i>Middle case</span>
+    <span><i class="swatch" style="background:${color};opacity:.18"></i>Cautious to hopeful</span>
+    <span><i class="swatch pj-dash" style="border-color:var(--ink-3)"></i>${tgt}</span></div>
+    <div class="chart" id="pj-chart"></div>`;
+
+  // What it is made of when the target is reached, or in ten years
+  const mAt = nwC.mid && (nwC.mid - tNow) / YEAR <= 30 ? Math.round((nwC.mid - tNow) / (30.44 * 864e5)) : 120;
+  const pt = at('mid', Math.max(1, mAt)), f = adj(pt.t);
+  const rows = [
+    { label: 'Pensions', color: 'var(--series-1)', v: pt.pen * f },
+    { label: 'Within reach', color: 'var(--series-2)', v: pt.reach * f },
+    { label: 'Home equity', color: 'var(--series-4)', v: pt.home * f },
+    { label: pt.other < 0 ? 'Other debts' : 'Car and other', color: pt.other < 0 ? 'var(--debt)' : 'var(--series-5)', v: pt.other * f },
+  ].filter(r => Math.round(r.v));
+  const locked = (pt.pen + Math.max(0, pt.home)) / pt.nw;
+  h += `<div class="block"><h2>What net worth is made of in ${monthYear(pt.t)}</h2>
+    <p class="sub">Middle case, ${inMoney}. ${Math.round(locked * 100)}% is pensions and the home: pensions are locked until retirement, and the home only turns into money if you sell it.</p>
+    <div class="pj-bars" id="pj-bars"></div></div>`;
+
+  // Assumptions
+  const pc = x => (x < 0 ? '−' : '') + Math.abs(x * 100).toLocaleString(loc(), { maximumFractionDigits: 1 }) + '%';
+  const rr = (l, k) => `<tr><td>${l}</td>${['low', 'mid', 'high'].map(s => `<td class="num">${pc(PJ_RATES[s][k])}</td>`).join('')}</tr>`;
+  const ests = db.accounts.filter(a => !a.archivedAt && isEstimate(a.id)).length;
+  h += `<div class="block"><h2>How this is worked out</h2>
+    <ul class="cmp-notes">
+      <li>It starts from your figures on ${fmtDay(now.at)}${ests ? `, including ${ests === 1 ? 'one estimate' : ests + ' estimates'}` : ''}, and adds what you typed above every month.</li>
+      <li>Savings and pension payments rise with prices, 2% a year. The mortgage payment stays the same until the loan is paid off, then it goes into savings. Other debts stay as they are, and cars and other assets lose value to inflation.</li>
+      <li>Pensions grow more slowly than investments in the middle case, because many state pensions follow wages rather than markets.</li>
+      <li>Not included: tax on investments (such as a yearly ISK tax), pay rises, children, moving home, or taking money out. If your investments are taxed each year, the cautious line is the more honest one.</li>
+    </ul>
+    <div class="cmp-scroll"><table class="data pj-rates"><thead><tr><th>Yearly return after inflation</th><th>Cautious</th><th>Middle</th><th>Hopeful</th></tr></thead>
+    <tbody>${rr('Investments', 'inv')}${rr('Pensions', 'pen')}${rr('Home value', 'home')}${rr('Cash and savings', 'cash')}</tbody></table></div></div>`;
+  body.innerHTML = h;
+  bars($('pj-bars'), rows);
+
+  const end = years * 12;
+  const series = sc => [{ t: tNow, v: now[key === 'nw' ? 'total' : 'reach'] }].concat(runs[sc].slice(0, end).map(pt => ({ t: pt.t, v: val(pt) })));
+  const c = key === 'nw' ? nwC.mid : reachC.mid;
+  pjChart($('pj-chart'), {
+    color, target, tNow, real,
+    hist: tl.map(r => ({ t: +new Date(r.at), v: (key === 'nw' ? r.total : r.reach) * (real ? Math.pow(1 + PJ_INF, (tNow - new Date(r.at)) / YEAR) : 1) })),
+    mid: series('mid'), lo: series('low'), hi: series('high'),
+    cross: c && c <= runs.mid[end - 1].t ? c : null,
+    aria: `${key === 'nw' ? 'Net worth' : 'Within reach'} projected ${years} years ahead`,
+  });
+}
+function pjChart(el, c) {
+  el.innerHTML = '';
+  const W = Math.max(320, el.clientWidth), H = 380, m = { t: 18, r: 18, b: 28, l: 64 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const all = [...c.hist, ...c.lo, ...c.hi].map(p => p.v).concat(c.target);
+  const ticks = niceTicks(Math.min(0, ...all), Math.max(...all), 5);
+  const yMin = ticks[0], yMax = ticks.at(-1);
+  const t0 = c.hist[0].t, t1 = c.mid.at(-1).t;
+  const x = t => m.l + (t - t0) / (t1 - t0 || 1) * iw, y = v => m.t + ih - (v - yMin) / (yMax - yMin) * ih;
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H);
+  svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', c.aria);
+  const add = (tag, attrs, parent = svg) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+  const grid = add('g', { class: 'grid' }), axis = add('g', { class: 'axis' });
+  for (const v of ticks) {
+    add('line', { x1: m.l, x2: m.l + iw, y1: y(v), y2: y(v), class: v === 0 ? 'zero' : '' }, grid);
+    add('text', { x: m.l - 10, y: y(v) + 4, 'text-anchor': 'end' }, axis).textContent = v === 0 ? '0' : compact(v);
+  }
+  const y0 = new Date(t0).getFullYear() + 1, y1 = new Date(t1).getFullYear();
+  const every = [1, 2, 5, 10].find(s => (y1 - y0) / s <= Math.floor(iw / 70)) || 10;
+  for (let yy = Math.ceil(y0 / every) * every; yy <= y1; yy += every) add('text', { x: x(+new Date(yy, 0, 1)), y: H - 6, 'text-anchor': 'middle' }, axis).textContent = yy;
+  const path = pts => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
+  const band = path(c.hi) + c.lo.slice().reverse().map(p => `L${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('') + 'Z';
+  add('path', { d: band, fill: c.color, opacity: 0.12 });
+  add('line', { x1: x(c.tNow), x2: x(c.tNow), y1: m.t, y2: m.t + ih, stroke: 'var(--rule-strong)', 'stroke-width': 1 });
+  add('text', { x: x(c.tNow) + 6, y: m.t + 4, fill: 'var(--ink-3)', 'font-size': 12 }).textContent = 'Today';
+  add('line', { x1: m.l, x2: m.l + iw, y1: y(c.target), y2: y(c.target), stroke: 'var(--ink-3)', 'stroke-dasharray': '6 5', 'stroke-width': 1.5 });
+  add('text', { x: m.l + 6, y: y(c.target) - 8, fill: 'var(--ink-2)', 'font-size': 12, 'font-weight': 600 }).textContent = compactMoney(c.target);
+  add('path', { d: path(c.hist), fill: 'none', stroke: c.color, 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+  add('path', { d: path(c.mid), fill: 'none', stroke: c.color, 'stroke-width': 2.5, 'stroke-dasharray': '7 5', 'stroke-linejoin': 'round' });
+  add('circle', { cx: x(c.tNow), cy: y(c.mid[0].v), r: 4.5, fill: c.color, stroke: 'var(--bg)', 'stroke-width': 2 });
+  if (c.cross) {
+    const cx = x(c.cross), cy = y(c.target);
+    add('circle', { cx, cy, r: 6, fill: 'var(--bg)', stroke: 'var(--ink)', 'stroke-width': 2 });
+    add('text', { x: cx, y: cy + 22, 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': 13, 'font-weight': 700 }).textContent = new Date(c.cross).getFullYear();
+  }
+  // Hover: recorded figures before today, the three cases after
+  const pts = c.hist.map(p => ({ t: p.t, rows: [[c.real ? "Recorded, in today's money" : 'Recorded', p.v]] }))
+    .concat(c.mid.slice(1).map((p, i) => ({ t: p.t, v: p.v, rows: [['Middle', p.v], ['Cautious', c.lo[i + 1].v], ['Hopeful', c.hi[i + 1].v]] })));
+  const guide = add('line', { y1: m.t, y2: m.t + ih, stroke: 'var(--ink-3)', 'stroke-width': 1, opacity: 0 });
+  const dot = add('circle', { r: 4.5, fill: c.color, stroke: 'var(--bg)', 'stroke-width': 2, opacity: 0 });
+  const hit = add('rect', { x: m.l, y: 0, width: iw, height: H, fill: 'transparent' });
+  const tip = document.createElement('div'); tip.className = 'tip'; el.appendChild(tip);
+  el.prepend(svg);
+  hit.addEventListener('mouseleave', () => { guide.setAttribute('opacity', 0); dot.setAttribute('opacity', 0); tip.classList.remove('on'); });
+  hit.addEventListener('mousemove', ev => {
+    const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) * (W / r.width);
+    let best = pts[0], bd = Infinity;
+    for (const p of pts) { const d = Math.abs(x(p.t) - px); if (d < bd) { bd = d; best = p; } }
+    const gx = x(best.t);
+    guide.setAttribute('x1', gx); guide.setAttribute('x2', gx); guide.setAttribute('opacity', 0.6);
+    dot.setAttribute('cx', gx); dot.setAttribute('cy', y(best.rows[0][1])); dot.setAttribute('opacity', 1);
+    tip.innerHTML = `<div class="when">${best.rows.length > 1 ? monthYear(best.t) : fmtDate(best.t)}</div>` + best.rows.map(([l, v], i) => `<div class="row${i ? ' muted' : ''}"><span>${l}</span><span>${amt(v)}</span></div>`).join('');
+    tip.classList.add('on');
+    const scale = r.width / W;
+    let left = gx * scale + 14;
+    if (left + tip.offsetWidth > r.width) left = gx * scale - tip.offsetWidth - 14;
+    tip.style.left = left + 'px';
+    tip.style.top = Math.max(0, (ev.clientY - r.top) - tip.offsetHeight / 2) + 'px';
+  });
+}
+// Typed figures are kept; an empty box goes back to the figure worked out from your history
+for (const k of ['save', 'mortgage', 'pension']) $('pj-' + k).addEventListener('change', e => {
+  const v = parseMoney(e.target.value);
+  if (Number.isNaN(v)) { toast('Type a monthly amount, for example 25k or 25 000'); renderProjections(); return; }
+  db.settings.proj = { ...(db.settings.proj || {}) };
+  if (v === null) delete db.settings.proj[k]; else db.settings.proj[k] = v;
+  saveSettings(); renderProjections();
+});
+$('pj-to').addEventListener('change', e => { db.settings.proj = { ...(db.settings.proj || {}), to: e.target.value }; saveSettings(); renderProjections(); });
+$('pj-body').addEventListener('click', e => {
+  const b = e.target.closest('[data-pj] button'); if (!b) return;
+  ui[b.parentElement.dataset.pj] = b.dataset.v; renderProjections();
+});
+
 function pluralType(t) {
   return { cash: 'Cash', savings: 'Savings', investments: 'Investments', pension: 'Pensions', property: 'Property', vehicle: 'Vehicles', other: 'Other assets', loan: 'Loans', student: 'Student loans', debt: 'Other debts' }[t];
 }
@@ -1209,13 +1632,15 @@ function go(view, opts = {}) {
   if (view === 'household' && !db.settings.householdTab) view = 'overview';
   ui.view = view;
   document.querySelectorAll('nav.tabs button').forEach(b => b.setAttribute('aria-current', b.dataset.go === view ? 'page' : 'false'));
-  for (const v of ['overview', 'update', 'history', 'household', 'settings']) document.getElementById('v-' + v).hidden = v !== view;
+  for (const v of ['overview', 'compare', 'projections', 'update', 'history', 'household', 'settings']) document.getElementById('v-' + v).hidden = v !== view;
   render();
   if (opts.add) openAdd();
   window.scrollTo({ top: opts.add ? document.body.scrollHeight : 0 });
 }
 function render() {
   if (ui.view === 'overview') renderOverview();
+  if (ui.view === 'compare') renderCompare();
+  if (ui.view === 'projections') renderProjections();
   if (ui.view === 'update') renderUpdate();
   if (ui.view === 'history') renderHistory();
   if (ui.view === 'settings') renderSettings();
@@ -1482,7 +1907,14 @@ function renderLastUpdate() {
   if (!last) { el.textContent = ''; return; }
   const days = Math.max(0, Math.floor((Date.now() - new Date(last.at)) / 864e5));
   el.textContent = days === 0 ? 'Updated today' : days === 1 ? 'Updated yesterday' : `Updated ${days} days ago`;
-  el.classList.toggle('late', days >= (db.settings.reminder.days || 30));
+  el.classList.toggle('late', overdue(last.at));
+}
+// Monthly: late once the first week has gone by without a save that month, or a whole month was missed
+function overdue(lastAt, now = new Date()) {
+  const r = db.settings.reminder;
+  if (r.when !== 'month') return Math.floor((now - new Date(lastAt)) / 864e5) >= (r.days || 30);
+  const gap = (now.getFullYear() * 12 + now.getMonth()) - monthNo(lastAt);
+  return gap > 1 || (gap === 1 && now.getDate() > 7);
 }
 
 async function renderSettings() {
@@ -1517,6 +1949,8 @@ async function renderSettings() {
   $('sp-rate').value = st.ukState.rate.toLocaleString(loc(), { minimumFractionDigits: 2 });
   $('sp-forecast').value = st.ukState.forecast ? st.ukState.forecast.toLocaleString(loc(), { minimumFractionDigits: 2 }) : '';
   $('remind-days').value = st.reminder.days;
+  $('remind-when').value = st.reminder.when === 'month' ? 'month' : 'days';
+  $('remind-days-f').hidden = st.reminder.when === 'month';
   syncThemeToggle();
   $('demo-open').textContent = ui.demo ? 'Leave the example' : 'Show the example';
   if (WEB) return;
@@ -1524,7 +1958,7 @@ async function renderSettings() {
     const i = await api('/api/info');
     $('data-path').textContent = i.dataFile;
     $('remind-status').textContent = st.reminder.on
-      ? (i.reminderInstalled ? 'On. Checks every evening at 7pm.' : 'Switched on, but not installed. Untick and tick again.')
+      ? (i.reminderInstalled ? (st.reminder.when === 'month' ? 'On. Checks at 7pm from the 1st to the 7th, until something is saved that month.' : 'On. Checks every evening at 7pm.') : 'Switched on, but not installed. Untick and tick again.')
       : '';
     $('data-path').title = i.backups ? `${i.backups} daily backups, the latest from ${fmtDate(i.latestBackup)}` : 'No backups yet. The first is made the next time you save.';
   } catch (e) {
@@ -1619,6 +2053,11 @@ $('set-remind').addEventListener('change', async e => {
 $('remind-days').addEventListener('change', e => {
   const d = Math.round(Number(e.target.value));
   if (d >= 1 && d <= 365) { db.settings.reminder.days = d; saveSettings(`Reminder after ${d} days`); renderLastUpdate(); }
+});
+$('remind-when').addEventListener('change', e => {
+  db.settings.reminder.when = e.target.value;
+  saveSettings(e.target.value === 'month' ? 'Reminder in the first week of each month' : `Reminder after ${db.settings.reminder.days} days`);
+  renderLastUpdate(); renderSettings();
 });
 $('remind-test').addEventListener('click', async () => {
   try {
@@ -1861,7 +2300,7 @@ function demoData() {
   return {
     version: 1, demo: true,
     people: [{ key: 'a', name: 'Alex' }, { key: 's', name: 'Sam' }],
-    settings: { currency: 'SEK', goal: { amount: 1500000 }, householdTab: true, pay: { a: 36000, s: 31000, est: {} },
+    settings: { currency: 'SEK', goal: { amount: 1500000 }, householdTab: true, pay: { a: 36000, s: 31000, est: {} }, proj: { pension: 12000 },
       ukState: { on: true, who: 'a', years: 7, age: 68, born: 1991, rate: 241.30, forecast: null } },
     accounts, snapshots,
     household: [
@@ -1924,7 +2363,7 @@ async function boot() {
   } catch (e) {
     document.querySelector('main').innerHTML = WEB
       ? `<div class="empty"><h2>Your figures could not be read</h2><p class="sub">${esc(e.message)}</p></div>`
-      : '<div class="empty"><h2>Net worth is not running</h2><p class="sub">Open it by double clicking <b>Net Worth.command</b> in the NW1 folder. It starts the app and opens this page.</p></div>';
+      : '<div class="empty"><h2>Net worth is not running</h2><p class="sub">Open it by double clicking <b>Net Worth.command</b> in the NW1-prod folder. It starts the app and opens this page.</p></div>';
     document.querySelector('nav.tabs').hidden = true;
     return;
   }
@@ -1936,7 +2375,7 @@ async function boot() {
   booted = true;
   ownerButtons();
   const h = location.hash.slice(1);
-  go(['update', 'history', 'household', 'settings'].includes(h) ? h : 'overview');
+  go(['compare', 'projections', 'update', 'history', 'household', 'settings'].includes(h) ? h : 'overview');
   if (WEB && !stored() && !localStorage.getItem(welcomed)) $('welcome').showModal();
 }
 let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(render, 120); });

@@ -7,6 +7,8 @@ You can use it in the browser at [maclaine.se/networth](https://maclaine.se/netw
 ## What it does
 
 - **Update**: every account with its last figure shown faded. Type what changed, leave the rest blank and press Save snapshot. "Figures as of" lets you add an earlier date, and Estimate marks a placeholder.
+- **Compare**: two snapshots side by side, with the change in net worth, by type, by person and account by account, including how much came from exchange rates.
+- **Projections**: where net worth and the money within reach are heading from what you save, pay off and pay into pensions each month, with a cautious, middle and hopeful line, in today's money or with inflation.
 - **Overview**: net worth over time, by type, by person and within reach, plus owned and owed, what moved it, month by month and asset values.
 - **History**: every save. Open one to correct its figures, date, estimates or note, or delete it.
 - **Household** (optional): insurance, memberships and where the papers are, with a checklist of the usual cover in Sweden.
@@ -26,7 +28,7 @@ Then open http://localhost:4747. `Net Worth.command` does the same with a double
 
 The data is one file, `data/nw1.json`, with a dated copy in `data/backups/` before the first change of each day (the last 90 are kept). Settings can move it to another folder, for example Google Drive. `data/` is in `.gitignore` and never meant to be committed.
 
-Settings, Reminder installs a macOS LaunchAgent that runs `scripts/reminder.mjs` at 7pm and shows a notification when you have not updated for a while.
+Settings, Reminder installs a macOS LaunchAgent that runs `scripts/reminder.mjs` at 7pm. It shows a notification either in the first week of each month until that month has a save, or after a set number of days without one.
 
 ## Importing history
 
