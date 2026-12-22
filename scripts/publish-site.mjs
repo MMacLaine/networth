@@ -49,6 +49,10 @@ const themeSnippet = (await fs.readFile(path.join(SITE, '_dev', 'theme-snippet.h
 // The tokens version the site's pages use (verify.js gate 8b), read from the homepage.
 const tokensV = (home.match(/\/assets\/tokens\.css\?v=(\d+)/) || [])[1];
 if (!tokensV) throw new Error('index.html no longer links /assets/tokens.css?v=N');
+// The header's own files too: the site's deploy check fails on an old version number.
+const chromeCssV = (home.match(/\/assets\/chrome\.css\?v=(\d+)/) || [])[1];
+const chromeJsV = (home.match(/\/assets\/chrome\.js\?v=(\d+)/) || [])[1];
+if (!chromeCssV || !chromeJsV) throw new Error('index.html no longer links /assets/chrome.css?v=N and /assets/chrome.js?v=N');
 
 const head = `<title>${TITLE}</title>
 <meta name="description" content="${DESC}">
@@ -70,7 +74,7 @@ ${themeSnippet}
 <link rel="preload" href="/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts/fonts.css">
 <link rel="stylesheet" href="/assets/tokens.css?v=${tokensV}">
-<link rel="stylesheet" href="/assets/chrome.css?v=2">`;
+<link rel="stylesheet" href="/assets/chrome.css?v=${chromeCssV}">`;
 
 const swap = (from, to) => {
   if (!html.includes(from)) throw new Error(`index.html no longer contains ${from}`);
@@ -80,7 +84,7 @@ swap('<html lang="en">', '<html lang="en" data-mode="web" data-look="lav">');
 swap('<title>Net worth</title>', head);
 // Versioned names, so a new page never runs with a cached older script
 swap('href="styles.css">', `href="styles.css?v=${hash(css)}">\n<link rel="stylesheet" href="web.css?v=${hash(webCss)}">`);
-swap('<script src="app.js">', `<script src="/assets/chrome.js?v=2"></script>\n<script src="app.js?v=${hash(js)}">`);
+swap('<script src="app.js">', `<script src="/assets/chrome.js?v=${chromeJsV}"></script>\n<script src="app.js?v=${hash(js)}">`);
 // The site header is the page's banner, so the app's own bar becomes a plain block with the h1
 swap('<header class="app-top">', '<div class="app-top">');
 swap('</header>\n<div class="demo-bar"', '</div>\n<div class="demo-bar"');
